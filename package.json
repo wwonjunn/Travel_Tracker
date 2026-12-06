@@ -1,0 +1,26 @@
+{
+  "name": "been-there-travel-map",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A personal, local-only push-pin travel map with a 3D globe and a wishlist.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "start": "vite",
+    "build-geo": "node scripts/build-geo.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "d3-geo": "^3.1.2",
+    "d3-geo-projection": "^4.0.1",
+    "d3-selection": "^3.0.1",
+    "d3-transition": "^3.0.2",
+    "d3-zoom": "^3.0.1",
+    "globe.gl": "^2.46.2",
+    "three": "^0.187.0",
+    "topojson-client": "^3.1.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  }
+}

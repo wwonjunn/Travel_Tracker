@@ -1,0 +1,8 @@
+node_modules/
+dist/
+# Your personal travel data and its backups (remove these lines if you want git to track them)
+data.json
+data.backup.json
+backups/
+*.tmp
+.DS_Store
