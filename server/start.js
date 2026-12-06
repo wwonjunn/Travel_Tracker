@@ -25,8 +25,24 @@ const TYPES = {
   '.ico': 'image/x-icon',
 };
 
-console.log('  [travelmap] preparing the app…');
-await build({ root, logLevel: 'warn', configFile: path.join(root, 'vite.config.js') });
+// ---- build only when needed: at first start, and after the code changes (e.g. a git pull) ----
+const SOURCES = ['index.html', 'src', 'public', 'vite.config.js', 'package-lock.json'].map((p) => path.join(root, p));
+function newestMtime(p) {
+  if (!fs.existsSync(p)) return 0;
+  const st = fs.statSync(p);
+  if (!st.isDirectory()) return st.mtimeMs;
+  return Math.max(st.mtimeMs, ...fs.readdirSync(p).map((f) => newestMtime(path.join(p, f))));
+}
+const builtAt = () => (fs.existsSync(path.join(dist, 'index.html')) ? fs.statSync(path.join(dist, 'index.html')).mtimeMs : 0);
+let building = null;
+async function ensureBuilt() {
+  if (building) return building;
+  if (builtAt() >= Math.max(...SOURCES.map(newestMtime))) return;
+  console.log('  [travelmap] preparing the app…');
+  building = build({ root, logLevel: 'warn', configFile: path.join(root, 'vite.config.js') }).finally(() => (building = null));
+  return building;
+}
+await ensureBuilt();
 
 const api = createDataApi({ file });
 
@@ -46,11 +62,42 @@ function serveStatic(req, res) {
   fs.createReadStream(target).pipe(res);
 }
 
-const server = http.createServer((req, res) => api.handle(req, res, () => serveStatic(req, res)));
+const server = http.createServer((req, res) =>
+  api.handle(req, res, async () => {
+    // opening the page re-checks for code updates, so a background server never serves a stale app
+    if (req.url === '/' || req.url.startsWith('/index.html')) {
+      try {
+        await ensureBuilt();
+      } catch (err) {
+        console.error('  [travelmap] build failed:', err.message);
+      }
+    }
+    serveStatic(req, res);
+  }),
+);
+
+async function alreadyRunning(port) {
+  try {
+    const res = await fetch(`http://${HOST}:${port}/api/data`, { signal: AbortSignal.timeout(1500) });
+    return res.ok && 'ok' in (await res.json());
+  } catch {
+    return false;
+  }
+}
 
 function listen(port) {
-  server.once('error', (err) => {
-    if (err.code === 'EADDRINUSE' && port < START_PORT + 20) return listen(port + 1);
+  server.once('error', async (err) => {
+    if (err.code !== 'EADDRINUSE') throw err;
+    if (await alreadyRunning(port)) {
+      // Been There is already running in the background: just open it.
+      const url = `http://${HOST}:${port}/`;
+      console.log(`  Been There is already running at ${url}`);
+      if (!process.env.NO_OPEN) openBrowser(url);
+      api.close();
+      setTimeout(() => process.exit(0), 300);
+      return;
+    }
+    if (port < START_PORT + 20) return listen(port + 1);
     throw err;
   });
   server.listen(port, HOST, () => {

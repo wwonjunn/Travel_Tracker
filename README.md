@@ -18,6 +18,21 @@ npm install        # first time only
 npm run dev        # prepares the app (a few seconds) and opens http://127.0.0.1:5173
 ```
 
+### Open it like a normal app (no Terminal), Mac
+
+Run this once in the project folder:
+
+```bash
+npm run install-app
+```
+
+It keeps Been There running quietly in the background (it starts by itself when you log in) and adds a **Been There** app to `~/Applications`. From then on, open it from Launchpad, Spotlight or the Dock, or bookmark <http://127.0.0.1:5173>. After a `git pull`, the next time you open the page it picks up the new version by itself.
+To remove it: `npm run uninstall-app` (your data stays).
+
+Why not just double-click `index.html`? A web page opened straight from a file isn't allowed to write files, so it couldn't save your changes to `data.json`. The small background server is what does the saving.
+
+### Running it by hand
+
 Press `Ctrl+C` in the terminal to stop it. Start it again any time with `npm run dev` (or `npm start`, the same thing).
 After a `git pull`, run `npm install` once in case libraries changed.
 
@@ -97,7 +112,8 @@ For off-machine backups, either:
 - Plain JavaScript, no UI framework.
 
 ```
-server/start.js      builds and serves the app (npm run dev)
+server/start.js      builds (only when the code changed) and serves the app
+scripts/install-mac.sh  background service + "Been There" app (npm run install-app)
 server/data-api.js   data file API, backups, file watching, geocoding proxy
 src/main.js          wiring: views, top bar, actions
 src/store.js         data model, validation and auto-save

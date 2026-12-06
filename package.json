@@ -8,7 +8,9 @@
     "dev": "node server/start.js",
     "start": "node server/start.js",
     "dev:vite": "vite",
-    "build-geo": "node scripts/build-geo.mjs"
+    "build-geo": "node scripts/build-geo.mjs",
+    "install-app": "bash scripts/install-mac.sh",
+    "uninstall-app": "bash scripts/uninstall-mac.sh"
   },
   "license": "MIT",
   "dependencies": {
