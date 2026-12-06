@@ -158,14 +158,17 @@ let notifier = () => {};
 export const onNotify = (fn) => (notifier = fn);
 const notify = (msg) => notifier(msg);
 
-/** Live updates: the server tells us when data.json was edited by hand. */
-if (import.meta.hot) {
-  import.meta.hot.on('travelmap:data-changed', ({ version }) => {
+/** Live updates: the local server tells us when data.json was edited by hand. */
+function listenForFileChanges() {
+  const events = new EventSource('/api/events');
+  events.onmessage = (e) => {
+    const { version } = JSON.parse(e.data);
     if (version === store.version) return;
-    if (pendingSave || store.saving) return; // our own pending write wins; server will 409 if truly conflicting
+    if (pendingSave || store.saving) return; // our own pending write wins; the server answers 409 if it truly conflicts
     load('external').then(() => !store.error && notify('Reloaded your edits from the data file.'));
-  });
+  };
 }
+if (typeof EventSource !== 'undefined') listenForFileChanges();
 
 // ---------- mutations ----------
 function commit(change) {

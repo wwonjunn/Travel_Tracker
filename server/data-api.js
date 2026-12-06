@@ -20,7 +20,7 @@ export const EMPTY_DATA = {
 
 const hash = (text) => crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
 
-export function travelDataApi({ file }) {
+export function createDataApi({ file }) {
   const dataFile = path.resolve(file);
   const dir = path.dirname(dataFile);
   const base = path.basename(dataFile, '.json');
@@ -70,62 +70,92 @@ export function travelDataApi({ file }) {
     return lastWritten;
   }
 
+  // ---- live updates: tell open pages when the file is edited by hand (Server-Sent Events) ----
+  const clients = new Set();
+  let timer;
+  const watcher = fs.watch(dir, (event, name) => {
+    if (name && name !== path.basename(dataFile)) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!fs.existsSync(dataFile)) return;
+      const result = readData();
+      if (result.version === lastWritten) {
+        lastWritten = null; // our own write: ignore it once
+        return;
+      }
+      console.log(`  [travelmap] ${path.basename(dataFile)} changed on disk, updating the page`);
+      for (const res of clients) res.write(`data: ${JSON.stringify({ version: result.version })}\n\n`);
+    }, 150);
+  });
+  const keepAlive = setInterval(() => {
+    for (const res of clients) res.write(': ping\n\n');
+  }, 25000);
+
+  ensureFile();
+  console.log(`  [travelmap] data file: ${dataFile}`);
+
+  async function handle(req, res, next) {
+    const url = new URL(req.url, 'http://localhost');
+    if (!url.pathname.startsWith('/api/')) return next();
+    const send = (status, body) => {
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify(body));
+    };
+    try {
+      if (url.pathname === '/api/events') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+        res.write(': connected\n\n');
+        clients.add(res);
+        req.on('close', () => clients.delete(res));
+        return;
+      }
+      if (url.pathname === '/api/data' && req.method === 'GET') return send(200, readData());
+      if (url.pathname === '/api/data' && req.method === 'PUT') {
+        const body = JSON.parse(await readBody(req));
+        const current = readData();
+        if (body.baseVersion && body.baseVersion !== current.version) {
+          return send(409, { ok: false, error: 'The data file changed on disk since the page loaded it.', version: current.version });
+        }
+        if (!current.ok && !body.force) {
+          return send(409, { ok: false, error: 'The data file has a syntax error; fix it before saving from the app.' });
+        }
+        const data = body.data;
+        if (!data || typeof data !== 'object' || !Array.isArray(data.visited) || !Array.isArray(data.wishlist)) {
+          return send(400, { ok: false, error: 'Refusing to save: data must have "visited" and "wishlist" arrays.' });
+        }
+        return send(200, { ok: true, version: writeData(data) });
+      }
+      if (url.pathname === '/api/geocode') return send(200, await geocode(url.searchParams.get('q') || ''));
+      if (url.pathname === '/api/reverse') {
+        return send(200, await reverse(+url.searchParams.get('lat'), +url.searchParams.get('lng')));
+      }
+      return send(404, { ok: false, error: 'not found' });
+    } catch (err) {
+      console.error('  [travelmap]', err);
+      return send(500, { ok: false, error: String(err.message || err) });
+    }
+  }
+
+  function close() {
+    watcher.close();
+    clearInterval(keepAlive);
+    for (const res of clients) res.end();
+  }
+
+  return { handle, close, file: dataFile };
+}
+
+/** The same API mounted inside Vite's dev server (`npm run dev:vite`, for working on the app). */
+export function travelDataApi({ file }) {
+  let api;
   return {
     name: 'travelmap-data-api',
     configureServer(server) {
-      ensureFile();
-      console.log(`  [travelmap] data file: ${dataFile}`);
-      server.watcher.add(dataFile);
-      let timer;
-      server.watcher.on('change', (changed) => {
-        if (path.resolve(changed) !== dataFile) return;
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          const result = readData();
-          if (result.version === lastWritten) {
-            lastWritten = null; // our own write: ignore it once
-            return;
-          }
-          console.log(`  [travelmap] ${path.basename(dataFile)} changed on disk, updating the page`);
-          server.ws.send({ type: 'custom', event: 'travelmap:data-changed', data: { version: result.version } });
-        }, 120);
-      });
-
-      server.middlewares.use(async (req, res, next) => {
-        const url = new URL(req.url, 'http://localhost');
-        if (!url.pathname.startsWith('/api/')) return next();
-        const send = (status, body) => {
-          res.statusCode = status;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify(body));
-        };
-        try {
-          if (url.pathname === '/api/data' && req.method === 'GET') return send(200, readData());
-          if (url.pathname === '/api/data' && req.method === 'PUT') {
-            const body = JSON.parse(await readBody(req));
-            const current = readData();
-            if (body.baseVersion && body.baseVersion !== current.version) {
-              return send(409, { ok: false, error: 'The data file changed on disk since the page loaded it.', version: current.version });
-            }
-            if (!current.ok && !body.force) {
-              return send(409, { ok: false, error: 'The data file has a syntax error; fix it before saving from the app.' });
-            }
-            const data = body.data;
-            if (!data || typeof data !== 'object' || !Array.isArray(data.visited) || !Array.isArray(data.wishlist)) {
-              return send(400, { ok: false, error: 'Refusing to save: data must have "visited" and "wishlist" arrays.' });
-            }
-            return send(200, { ok: true, version: writeData(data) });
-          }
-          if (url.pathname === '/api/geocode') return send(200, await geocode(url.searchParams.get('q') || ''));
-          if (url.pathname === '/api/reverse') {
-            return send(200, await reverse(+url.searchParams.get('lat'), +url.searchParams.get('lng')));
-          }
-          return send(404, { ok: false, error: 'not found' });
-        } catch (err) {
-          console.error('  [travelmap]', err);
-          return send(500, { ok: false, error: String(err.message || err) });
-        }
-      });
+      api = createDataApi({ file });
+      server.middlewares.use((req, res, next) => api.handle(req, res, next));
+      server.httpServer?.on('close', () => api.close());
     },
   };
 }

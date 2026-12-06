@@ -15,10 +15,11 @@ You need [Node.js](https://nodejs.org) 20 or newer (`brew install node` works).
 git clone https://github.com/wwonjunn/travel_tracker.git
 cd travel_tracker
 npm install        # first time only
-npm run dev        # starts the app and opens http://127.0.0.1:5173
+npm run dev        # prepares the app (a few seconds) and opens http://127.0.0.1:5173
 ```
 
-Press `Ctrl+C` in the terminal to stop it. Start it again any time with `npm run dev`.
+Press `Ctrl+C` in the terminal to stop it. Start it again any time with `npm run dev` (or `npm start`, the same thing).
+After a `git pull`, run `npm install` once in case libraries changed.
 
 ## Using it
 
@@ -89,12 +90,14 @@ For off-machine backups, either:
 
 ## How it's built
 
-- [Vite](https://vitejs.dev) serves the app. A small plugin in `server/data-api.js` is the "tiny local server": it reads and writes the data file, makes the backups, watches the file for hand edits, and forwards place searches.
+- `npm run dev` builds the app with [Vite](https://vitejs.dev) and serves the finished files from a tiny Node server (`server/start.js`), so every open loads the same way with nothing bundled on the fly. `server/data-api.js` reads and writes the data file, makes the backups, watches the file for hand edits (pushing them to the page), and forwards place searches.
+- Working on the app's code? `npm run dev:vite` runs Vite's dev server with instant reloads instead.
 - [d3-geo](https://github.com/d3/d3-geo) and [d3-geo-projection](https://github.com/d3/d3-geo-projection) draw the 2D map in the Winkel Tripel projection. [globe.gl](https://globe.gl) and three.js draw the globe, which loads only when you first open it.
 - Country shapes, first-level regions and cities come from [Natural Earth](https://www.naturalearthdata.com) (public domain), pre-processed into `public/geo/`. `npm run build-geo` regenerates them.
 - Plain JavaScript, no UI framework.
 
 ```
+server/start.js      builds and serves the app (npm run dev)
 server/data-api.js   data file API, backups, file watching, geocoding proxy
 src/main.js          wiring: views, top bar, actions
 src/store.js         data model, validation and auto-save

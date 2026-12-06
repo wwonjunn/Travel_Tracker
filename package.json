@@ -5,8 +5,9 @@
   "description": "A personal, local-only push-pin travel map with a 3D globe and a wishlist.",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "start": "vite",
+    "dev": "node server/start.js",
+    "start": "node server/start.js",
+    "dev:vite": "vite",
     "build-geo": "node scripts/build-geo.mjs"
   },
   "license": "MIT",
