@@ -19,12 +19,13 @@ export function initSidebar(el, app) {
         <input class="filter-input" type="search" placeholder="Filter your places" />
         <div class="tool-row">
           <div class="seg small" data-group="filter">
-            <button data-v="all" class="on">All</button><button data-v="country">Countries</button><button data-v="place">Places</button>
+            <button data-v="all" class="on">All</button><button data-v="country">Countries</button><button data-v="region">Regions</button><button data-v="place">Places</button>
           </div>
           <select class="sort" title="Sort">
             <option value="recent">Newest trip</option>
             <option value="oldest">Oldest trip</option>
             <option value="name">Name</option>
+            <option value="country">Country</option>
           </select>
         </div>
       </div>
@@ -85,6 +86,10 @@ export function initSidebar(el, app) {
     });
     const byName = (a, b) => a.name.localeCompare(b.name);
     if (ui.sort === 'name') list.sort(byName);
+    else if (ui.sort === 'country') {
+      const rank = { country: 0, region: 1, place: 2 };
+      list.sort((a, b) => countryName(a.m.country).localeCompare(countryName(b.m.country)) || rank[a.m.type] - rank[b.m.type] || byName(a, b));
+    }
     else {
       const dir = ui.sort === 'recent' ? -1 : 1;
       const key = (x) => (ui.sort === 'recent' ? x.date : earliestDate(x.m));
@@ -107,7 +112,7 @@ export function initSidebar(el, app) {
       ...list.map(({ m, name }) => {
         const visits = m.visits || [];
         const last = visits.length ? formatVisit(visits[visits.length - 1]) : '';
-        const sub = m.type === 'place' ? (m.country ? countryName(m.country) : `${m.lat.toFixed(2)}°, ${m.lng.toFixed(2)}°`) : [geo.byId.get(m.country)?.continent, placesCount(m.country)].filter(Boolean).join(' · ');
+        const sub = m.type === 'region' ? [regionType(m), countryName(m.country)].filter(Boolean).join(' · ') : m.type === 'place' ? (m.country ? countryName(m.country) : `${m.lat.toFixed(2)}°, ${m.lng.toFixed(2)}°`) : [geo.byId.get(m.country)?.continent, placesCount(m.country)].filter(Boolean).join(' · ');
         return html`<li data-id="${m.id}" class="${m.type}">
           ${m.type === 'place'
             ? html`<span class="li-pin" style="--c:${m.color || app.theme().pin}"></span>`
@@ -118,6 +123,7 @@ export function initSidebar(el, app) {
       }),
     );
   }
+  const regionType = (m) => geo.regionsById.get(m.region)?.properties.type || '';
   const placesCount = (code) => {
     const n = store.data.visited.filter((m) => m.type === 'place' && m.country === code).length;
     return n ? `${n} ${n === 1 ? 'place' : 'places'}` : '';
@@ -186,6 +192,7 @@ export function initSidebar(el, app) {
     const total = geo.totalCountries;
     const pct = ((sovereign.length / total) * 100).toFixed(1);
     const places = store.data.visited.filter((m) => m.type === 'place').length;
+    const regionCount = store.data.visited.filter((m) => m.type === 'region').length;
     const byCont = CONTINENTS.map((c) => {
       const all = [...geo.byId.values()].filter((x) => x.continent === c && (x.sovereign || c === 'Antarctica'));
       const n = all.filter((x) => visited.has(x.id)).length;
@@ -196,7 +203,7 @@ export function initSidebar(el, app) {
     s.replaceChildren(html`<div>
       <button class="stats-head" data-act="toggle-stats" title="Show by continent">
         <span class="big">${sovereign.length}<small> / ${total}</small></span>
-        <span class="stats-line">countries · ${pct}% of the world<br/>${places} ${places === 1 ? 'place' : 'places'} pinned${territories.length ? ` · ${territories.length} ${territories.length === 1 ? 'territory' : 'territories'}` : ''}</span>
+        <span class="stats-line">countries · ${pct}% of the world<br/>${places} ${places === 1 ? 'place' : 'places'} pinned${regionCount ? ` · ${regionCount} ${regionCount === 1 ? 'region' : 'regions'}` : ''}${territories.length ? ` · ${territories.length} ${territories.length === 1 ? 'territory' : 'territories'}` : ''}</span>
         <span class="chev">${open ? '▾' : '▸'}</span>
       </button>
       <div class="bar"><i style="width:${pct}%"></i></div>

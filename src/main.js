@@ -1,7 +1,7 @@
 import './styles.css';
 import { html } from './util.js';
-import { loadGeo, geo, countryAt, countryName, nearestCity } from './geo.js';
-import { store, load, subscribe, setSetting, markCountry, addPlace, addWish, findMark, countryMark, snapshot, restore, visitedCountries, onNotify } from './store.js';
+import { loadGeo, geo, countryAt, countryName, nearestCity, regionAt } from './geo.js';
+import { store, load, subscribe, setSetting, markCountry, markRegion, regionMark, wholeCountries, addPlace, addWish, findMark, countryMark, snapshot, restore, visitedCountries, onNotify } from './store.js';
 import { THEMES, applyThemeVars } from './themes.js';
 import { createMap2D } from './map2d.js';
 import { initCard, openCard, closeCard, isEditingCard } from './ui/card.js';
@@ -23,10 +23,21 @@ const activeView = () => (store.data.settings.view === '3d' && globe ? globe : m
 
 // ---------- actions ----------
 const handlers = {
-  onCountryClick(code, pos) {
+  onCountryClick(code, pos, ll) {
     closeMenu();
     if (isEditingCard()) return;
-    if (visitedCountries().has(code)) {
+    // Marking by region: the click fills just the state / province / prefecture under the cursor.
+    const region = store.data.settings.markBy === 'region' && ll && !wholeCountries().has(code) ? regionAt(ll.lng, ll.lat, code) : null;
+    if (region) {
+      const existing = regionMark(region.id);
+      if (existing) return openCard(existing.id, pos);
+      const before = snapshot();
+      const m = markRegion(region);
+      openCard(m.id, pos, { fresh: true });
+      toast(`Marked ${region.name} as visited`, { action: () => (restore(before), closeCard()) });
+      return;
+    }
+    if (wholeCountries().has(code) || (visitedCountries().has(code) && store.data.settings.markBy !== 'region')) {
       const m = countryMark(code) || markCountry(code);
       return openCard(m.id, pos);
     }
@@ -51,7 +62,14 @@ const handlers = {
       { icon: '📍', label: 'Pin this spot as visited', run: () => dropPin({ name, lat, lng, country: code }, { x, y }, true) },
       { icon: '☆', label: 'Add this spot to wishlist', run: () => wish({ kind: 'place', name, lat, lng, country: code }) },
     ];
-    if (code && !visitedCountries().has(code)) items.push({ icon: '✓', label: `Mark ${countryName(code)} visited`, run: () => handlers.onCountryClick(code, { x, y }) });
+    const region = code ? regionAt(lng, lat, code) : null;
+    if (region && !regionMark(region.id) && !wholeCountries().has(code))
+      items.push({ icon: '✓', label: `Mark ${region.name} visited`, run: () => handlers.onCountryClick(code, { x, y }, { lng, lat }) });
+    if (code && !wholeCountries().has(code))
+      items.push({ icon: '✓', label: `Mark all of ${countryName(code)} visited`, run: () => {
+        const m = markCountry(code);
+        openCard(m.id, { x, y }, { fresh: true });
+      } });
     const menu = contextMenu({ x, y, title: label, items });
     fetch(`/api/reverse?lat=${lat}&lng=${lng}`)
       .then((r) => r.json())
@@ -91,6 +109,7 @@ function focusMark(id, opts = {}) {
   closeCard();
   const view = activeView();
   if (m.type === 'place') view.flyToPoint(m.lng, m.lat);
+  else if (m.type === 'region') view.flyToRegion(m.region);
   else view.flyToCountry(m.country);
   setTimeout(() => openCard(id, stageCenter(), opts), 750);
 }
@@ -177,6 +196,11 @@ function initTopbar() {
   const renderMenu = () => {
     const s = store.data.settings;
     menu.replaceChildren(html`<div>
+      <div class="menu-label">Clicking the map marks</div>
+      <div class="menu-item seg small" data-markby>
+        <button data-v="region" class="${s.markBy === 'region' ? 'on' : ''}">States &amp; regions</button><button data-v="country" class="${s.markBy !== 'region' ? 'on' : ''}">Whole countries</button>
+      </div>
+      <hr/>
       <label class="menu-item"><input type="checkbox" data-setting="showWishlistOnMap" ${s.showWishlistOnMap ? 'checked' : ''}/> Show wishlist on map</label>
       <label class="menu-item"><input type="checkbox" data-setting="showCityLabels" ${s.showCityLabels ? 'checked' : ''}/> Major city labels (2D)</label>
       <hr/>
@@ -198,6 +222,12 @@ function initTopbar() {
     if (k) setSetting(k, e.target.checked);
   });
   menu.addEventListener('click', async (e) => {
+    const mb = e.target.closest('[data-markby] button');
+    if (mb) {
+      setSetting('markBy', mb.dataset.v);
+      renderMenu();
+      return;
+    }
     if (e.target.closest('[data-act="export"]')) {
       menu.hidden = true;
       if (store.data.settings.view === '3d') {

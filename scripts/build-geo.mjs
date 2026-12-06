@@ -68,6 +68,20 @@ const cities = places.features
   .sort((a, b) => b.pop - a.pop);
 writeFileSync('public/geo/cities.json', JSON.stringify(cities));
 
+// First-level regions (states, provinces, prefectures...) for "mark by region".
+const regions = await get('ne_10m_admin_1_states_provinces.geojson');
+for (const f of regions.features) {
+  const q = f.properties;
+  const iso = q.iso_3166_2 && !q.iso_3166_2.endsWith('~') ? q.iso_3166_2 : q.adm1_code;
+  f.properties = { id: iso, name: q.name_en || q.name, country: q.iso_a2, type: q.type_en };
+}
+const rsrc = join(tmp, 'regions.geojson');
+writeFileSync(rsrc, JSON.stringify(regions));
+execSync(
+  `npx --yes mapshaper ${rsrc} -dissolve id copy-fields=name,country,type -simplify 6% keep-shapes -o format=topojson quantization=1e5 public/geo/regions.json`,
+  { stdio: 'inherit' },
+);
+
 const topo = JSON.parse(readFileSync('public/geo/countries.json', 'utf8'));
 const geoms = Object.values(topo.objects)[0].geometries;
 console.log(`countries: ${geoms.length} features, ${geoms.filter((g) => g.properties.sovereign).length} sovereign; cities: ${cities.length}`);

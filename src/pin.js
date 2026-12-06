@@ -1,12 +1,13 @@
 // The push-pin graphic, shared by the 2D map (SVG) and the globe (HTML elements).
 // The pin's needle tip sits at (0, 0); everything else is drawn above it.
 
-function mix(hex, target, amount) {
+export function mix(hex, target, amount) {
   const h = hex.replace('#', '');
   const full = h.length === 3 ? [...h].map((c) => c + c).join('') : h;
   const n = parseInt(full, 16);
-  const t = target === 'white' ? 255 : 0;
-  const ch = [n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(c + (t - c) * amount));
+  const tn = target.startsWith('#') ? parseInt(target.slice(1), 16) : target === 'white' ? 0xffffff : 0;
+  const tc = [tn >> 16, (tn >> 8) & 255, tn & 255];
+  const ch = [n >> 16, (n >> 8) & 255, n & 255].map((c, i) => Math.round(c + (tc[i] - c) * amount));
   return '#' + ch.map((c) => c.toString(16).padStart(2, '0')).join('');
 }
 

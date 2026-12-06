@@ -1,3 +1,5 @@
+import { mix } from './pin.js';
+
 // Four original themes. Each one feeds the 2D map, the globe and the app chrome (via CSS variables).
 export const THEMES = {
   vintage: {
@@ -117,6 +119,12 @@ export const THEMES = {
     globeBg: '#f3f2ee',
   },
 };
+
+// Countries you've been to only partly (a region or a pin, not the whole country) get a light tint.
+for (const t of Object.values(THEMES)) {
+  t.partial ||= mix(t.land, t.visited, 0.26);
+  t.partialHover ||= mix(t.land, t.visited, 0.36);
+}
 
 export function applyThemeVars(theme) {
   const root = document.documentElement.style;

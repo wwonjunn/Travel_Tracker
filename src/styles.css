@@ -110,7 +110,7 @@ body[data-theme='slate'] .danger-text, body[data-theme='navy'] .danger-text { co
 .seg { display: inline-flex; background: var(--surface2); border: 1px solid var(--line); border-radius: 9px; padding: 2px; }
 .seg button { border: none; background: transparent; padding: 5px 12px; border-radius: 7px; color: var(--muted); }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
-.seg.small button { padding: 3px 8px; font-size: 12px; }
+.seg.small button { padding: 3px 6px; font-size: 12px; }
 .theme-picker { display: flex; gap: 6px; }
 .theme-picker button {
   width: 24px;
@@ -138,6 +138,9 @@ body[data-theme='slate'] .danger-text, body[data-theme='navy'] .danger-text { co
 }
 .menu-item { display: flex; gap: 8px; align-items: center; width: 100%; padding: 8px 10px; border: none; background: none; border-radius: 6px; text-align: left; cursor: pointer; }
 .menu-item:hover { background: var(--surface2); }
+.menu-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 8px 10px 2px; }
+.menu .seg.menu-item { padding: 2px; margin: 4px 8px 6px; width: auto; display: flex; }
+.menu .seg.menu-item button { flex: 1; }
 .menu hr { border: none; border-top: 1px solid var(--line); margin: 4px 0; }
 .menu-note { font-size: 12px; color: var(--muted); padding: 6px 10px; }
 
@@ -226,6 +229,7 @@ body[data-theme='slate'] .frame { padding: 8px; }
   z-index: 3;
 }
 .tooltip.show { opacity: 1; }
+.tooltip small { margin-left: 6px; color: var(--muted); font-size: 12px; }
 .tooltip span { margin-left: 8px; font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.06em; }
 
 /* globe */
@@ -349,6 +353,9 @@ body[data-theme='slate'] .frame { padding: 8px; }
 .card-places { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--surface2); border-radius: 12px; padding: 2px 9px 2px 6px; font-size: 12px; }
 .chip i { width: 8px; height: 8px; border-radius: 50%; }
+.chip.region i { border-radius: 2px; background: var(--visited); }
+.link-btn { background: none; border: none; padding: 0; margin-top: 10px; color: var(--accent); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.region { cursor: pointer; }
 .card-actions { display: flex; gap: 6px; align-items: center; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .card-actions .spacer { flex: 1; }
 .card-edit .field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
@@ -427,3 +434,5 @@ body[data-theme='slate'] .frame { padding: 8px; }
   .stage { padding: 10px; }
   .save-status { display: none; }
 }
+/* decorative map lines must never swallow clicks meant for the country underneath */
+.graticule, .coast, .borders, .sphere-edge, .region-borders, .region-hover, .wish-fill { pointer-events: none; }

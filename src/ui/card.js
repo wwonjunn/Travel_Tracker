@@ -1,7 +1,7 @@
 // The popup card for a mark: shows only the fields you've filled in, and edits everything.
 import { html, flag, formatVisit, PIN_COLORS, DATE_RE } from '../util.js';
-import { geo, countryName } from '../geo.js';
-import { store, findMark, placesIn, updateMark, deleteMark, snapshot, restore, wishToVisited, subscribe } from '../store.js';
+import { geo, countryName, regionAt, regionInfo } from '../geo.js';
+import { store, findMark, placesIn, regionsIn, markCountry, updateMark, deleteMark, snapshot, restore, wishToVisited, subscribe } from '../store.js';
 import { confirmDialog, toast, placeNear } from './dialogs.js';
 import { pinSvg } from '../pin.js';
 
@@ -76,10 +76,13 @@ const pinSvgRaw = (color) => {
 };
 
 function markView(m) {
-  const pins = m.type === 'country' ? placesIn(m.country) : [];
+  const pins = m.type !== 'place' ? placesIn(m.country).filter((p) => m.type === 'country' || p.region === m.region || regionOf(p) === m.region) : [];
+  const regions = m.type === 'country' ? regionsIn(m.country) : [];
   const c = geo.byId.get(m.country);
   const sub =
-    m.type === 'place'
+    m.type === 'region'
+      ? [m.kind || regionInfo(m.region)?.type, [flag(m.country), countryName(m.country)].join(' ')].filter(Boolean).join(' · ')
+      : m.type === 'place'
       ? m.country ? [flag(m.country), countryName(m.country)].join(' ') : `${m.lat.toFixed(3)}°, ${m.lng.toFixed(3)}°`
       : [c?.continent, pins.length ? `${pins.length} ${pins.length === 1 ? 'place' : 'places'} pinned` : null].filter(Boolean).join(' · ');
   const visits = (m.visits || []).map(formatVisit).filter(Boolean);
@@ -90,8 +93,11 @@ function markView(m) {
     ${visits.length ? html`<ul class="card-visits">${visits.map((v) => html`<li>${v}</li>`)}</ul>` : ''}
     ${m.notes ? html`<p class="card-notes">${m.notes}</p>` : ''}
     ${empty && !current.fresh ? html`<p class="card-empty">No dates or notes yet.</p>` : ''}
-    ${pins.length
-      ? html`<div class="card-places">${pins.map((p) => html`<button class="chip" data-place="${p.id}"><i style="background:${p.color || app.theme().pin}"></i>${p.name}</button>`)}</div>`
+    ${pins.length || regions.length
+      ? html`<div class="card-places">${regions.map((r) => html`<button class="chip region" data-place="${r.id}"><i></i>${r.name}</button>`)}${pins.map((p) => html`<button class="chip" data-place="${p.id}"><i style="background:${p.color || app.theme().pin}"></i>${p.name}</button>`)}</div>`
+      : ''}
+    ${m.type === 'region' && !store.data.visited.some((x) => x.type === 'country' && x.country === m.country)
+      ? html`<button class="link-btn" data-act="whole">Mark all of ${countryName(m.country)} visited</button>`
       : ''}
     <footer class="card-actions">
       <button class="btn small" data-act="edit">Edit</button>
@@ -109,9 +115,15 @@ function markView(m) {
     if (act === 'edit') edit();
     if (act === 'visit') edit(true);
     if (act === 'delete') remove(m);
+    if (act === 'whole') {
+      markCountry(m.country);
+      app.focusMark(store.data.visited.find((x) => x.type === 'country' && x.country === m.country).id);
+    }
   });
   return card;
 }
+
+const regionOf = (p) => (p.lat != null ? regionAt(p.lng, p.lat, p.country)?.id : null);
 
 function wishView(m) {
   const sub = [m.type === 'place' ? [flag(m.country), countryName(m.country)].join(' ') : 'Country', 'Wishlist'].join(' · ');
@@ -154,19 +166,19 @@ function edit(addVisit = false) {
 async function remove(m) {
   const isWish = store.data.wishlist.includes(m);
   const name = m.name || countryName(m.country);
-  const pins = !isWish && m.type === 'country' ? placesIn(m.country) : [];
+  const inside = !isWish && m.type === 'country' ? placesIn(m.country).length + regionsIn(m.country).length : 0;
   const ok = await confirmDialog({
-    title: isWish ? `Remove ${name} from your wishlist?` : `Delete ${name}?`,
-    message: pins.length
-      ? `${name} has ${pins.length} pinned ${pins.length === 1 ? 'place' : 'places'}. They'll be deleted too, along with all dates and notes.`
-      : isWish
-        ? ''
+    title: isWish ? `Remove ${name} from your wishlist?` : m.type === 'country' ? `Unmark all of ${name}?` : `Delete ${name}?`,
+    message: isWish
+      ? ''
+      : m.type === 'country'
+        ? `The whole-country mark and its dates and notes will be deleted.${inside ? ` Your ${inside} ${inside === 1 ? 'pin or region' : 'pins and regions'} inside ${name} stay.` : ''}`
         : 'Its dates and notes will be deleted.',
-    confirmLabel: isWish ? 'Remove' : 'Delete',
+    confirmLabel: isWish ? 'Remove' : m.type === 'country' ? 'Unmark' : 'Delete',
   });
   if (!ok) return;
   const before = snapshot();
-  deleteMark(m.id, { withPlaces: true });
+  deleteMark(m.id);
   closeCard();
   toast(`Deleted ${name}`, { action: () => restore(before) });
 }

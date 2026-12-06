@@ -4,8 +4,8 @@ import { zoom as d3zoom, zoomIdentity } from 'd3-zoom';
 import 'd3-transition';
 import { geoPath, geoGraticule10, geoArea } from 'd3-geo';
 import { geoWinkel3 } from 'd3-geo-projection';
-import { geo } from './geo.js';
-import { store, visitedCountries, wishCountries } from './store.js';
+import { geo, regionAt } from './geo.js';
+import { store, visitedCountries, wishCountries, wholeCountries } from './store.js';
 import { pinMarkup, pinGradient, SHADOW_DEFS, gradId, wishMarkup } from './pin.js';
 import { noiseDataUrl } from './texture.js';
 
@@ -20,9 +20,13 @@ export function createMap2D(container, handlers) {
   const sphereFill = gMap.append('path').attr('class', 'sphere');
   const graticule = gMap.append('path').attr('class', 'graticule');
   const gCountries = gMap.append('g').attr('class', 'countries');
+  const gRegions = gMap.append('g').attr('class', 'regions');
+  const regionHover = gMap.append('path').attr('class', 'region-hover');
   const gWish = gMap.append('g').attr('class', 'wish-fill');
+  const regionBorders = gMap.append('path').attr('class', 'region-borders');
   const coast = gMap.append('path').attr('class', 'coast');
   const borders = gMap.append('path').attr('class', 'borders');
+  const gClips = defs.append('g').attr('class', 'clips');
   const sphereEdge = gMap.append('path').attr('class', 'sphere-edge');
   const gDots = svg.append('g').attr('class', 'dots');
   const gLabels = svg.append('g').attr('class', 'city-labels');
@@ -61,17 +65,45 @@ export function createMap2D(container, handlers) {
     .attr('class', (f) => (f.properties.id ? 'country' : 'country inert'))
     .attr('data-id', (f) => f.properties.id)
     .on('pointerenter', (e, f) => hover(f.properties.id, e))
-    .on('pointermove', (e) => moveTooltip(e))
+    .on('pointermove', (e) => (moveTooltip(e), queueRegionHover(e)))
     .on('pointerleave', () => hover(null))
     .on('click', (e, f) => {
       if (!f.properties.id) return;
       e.stopPropagation();
-      handlers.onCountryClick(f.properties.id, clientPos(e));
+      handlers.onCountryClick(f.properties.id, clientPos(e), lngLatAt(e));
     });
+
+  // ---- regions (states, provinces...) ----
+  const byRegion = () => store.data.settings.markBy === 'region';
+  let hoverRegion = null;
+  let regionFrame = 0;
+  function queueRegionHover(e) {
+    if (!byRegion()) return;
+    const ll = lngLatAt(e);
+    cancelAnimationFrame(regionFrame);
+    regionFrame = requestAnimationFrame(() => setHoverRegion(ll && hoverId ? regionAt(ll.lng, ll.lat, hoverId) : null));
+  }
+  function setHoverRegion(info) {
+    if (info?.id === hoverRegion?.id) return;
+    hoverRegion = info;
+    const whole = wholeCountries().has(info?.country);
+    regionHover.attr('d', info && !whole ? path(geo.regionsById.get(info.id)) : null);
+    if (hoverId) {
+      const c = geo.byId.get(hoverId);
+      const marked = store.data.visited.some((m) => m.type === 'region' && m.region === info?.id);
+      tooltip
+        .html(info && !whole ? `<b>${info.name}</b><small>${c.name}</small>${marked ? '<span>visited</span>' : ''}` : `<b>${c.name}</b>${visitedCountries().has(hoverId) ? '<span>visited</span>' : ''}`)
+        .classed('show', true);
+    }
+  }
 
   function hover(id, e) {
     hoverId = id;
     paintCountries(false);
+    if (!id || hoverRegion?.country !== id) {
+      hoverRegion = null;
+      regionHover.attr('d', null);
+    }
     if (!id) return tooltip.classed('show', false);
     const c = geo.byId.get(id);
     const visited = visitedCountries().has(id);
@@ -131,6 +163,9 @@ export function createMap2D(container, handlers) {
     countryPaths.attr('d', path);
     coast.attr('d', path(geo.coast));
     borders.attr('d', path(geo.borders));
+    regionBorders.attr('d', path(geo.regionBorders));
+    gRegions.selectAll('path').attr('d', (m) => path(geo.regionsById.get(m.region)));
+    gClips.selectAll('clipPath').remove();
     computeSmall();
     mainBounds.clear();
     svg.call(zoom.transform, transform);
@@ -150,9 +185,15 @@ export function createMap2D(container, handlers) {
   function paintCountries(animateId) {
     if (!theme) return;
     const visited = visitedCountries();
+    const whole = wholeCountries();
+    const hov = (id) => id === hoverId && !(byRegion() && hoverRegion && !whole.has(id));
     countryPaths.each(function (f) {
       const id = f.properties.id;
-      const fill = visited.has(id) ? (id === hoverId ? theme.visitedHover : theme.visited) : id && id === hoverId ? theme.hover : theme.land;
+      const fill = whole.has(id)
+        ? hov(id) ? theme.visitedHover : theme.visited
+        : visited.has(id)
+          ? hov(id) ? theme.partialHover : theme.partial
+          : id && hov(id) ? theme.hover : theme.land;
       const sel = select(this);
       if (animateId && id === animateId) sel.transition().duration(750).style('fill', fill);
       else sel.interrupt().style('fill', fill);
@@ -175,6 +216,7 @@ export function createMap2D(container, handlers) {
     if (!theme || !width) return;
     const animateCountry = change.reason === 'add' || change.reason === 'delete' ? change.country : null;
     paintCountries(animateCountry);
+    renderRegions(change);
     const visited = visitedCountries();
     const wished = store.data.settings.showWishlistOnMap ? wishCountries() : new Set();
 
@@ -282,6 +324,56 @@ export function createMap2D(container, handlers) {
     positionOverlays();
   }
 
+  function renderRegions(change) {
+    const whole = wholeCountries();
+    const marks = store.data.visited.filter((m) => m.type === 'region' && geo.regionsById.has(m.region) && !whole.has(m.country));
+    // clip each region to its country's outline so simplified coastlines never spill into the sea
+    const clipIds = [...new Set(marks.map((m) => m.country))].filter((c) => geo.byId.has(c));
+    gClips
+      .selectAll('clipPath')
+      .data(clipIds, (c) => c)
+      .join((e) => e.append('clipPath').attr('id', (c) => 'clip-' + c).call((cp) => cp.append('path').attr('d', (c) => path(geo.byId.get(c).geometry))));
+    gRegions
+      .selectAll('path')
+      .data(marks, (m) => m.region)
+      .join(
+        (enter) =>
+          enter
+            .append('path')
+            .attr('class', 'region')
+            .attr('d', (m) => path(geo.regionsById.get(m.region)))
+            .style('fill', theme.partial)
+            .on('click', (e, m) => {
+              e.stopPropagation();
+              handlers.onMarkClick(m.id, clientPos(e));
+            })
+            .on('pointerenter', (e, m) => {
+              hoverId = null;
+              paintCountries(false);
+              tooltip.html(`<b>${m.name}</b><small>${geo.byId.get(m.country)?.name || ''}</small><span>visited</span>`).classed('show', true);
+              moveTooltip(e);
+            })
+            .on('pointermove', (e) => moveTooltip(e))
+            .on('pointerleave', () => tooltip.classed('show', false)),
+        (update) => update,
+        (exit) => exit.transition().duration(400).style('opacity', 0).remove(),
+      )
+      .attr('clip-path', (m) => (geo.byId.has(m.country) ? `url(#clip-${m.country})` : null))
+      .attr('stroke', theme.border)
+      .attr('stroke-width', 0.4)
+      .attr('vector-effect', 'non-scaling-stroke')
+      .each(function (m) {
+        const sel = select(this);
+        if (change.region === m.region && change.reason === 'add') sel.style('fill', theme.partial).transition().duration(750).style('fill', theme.visited);
+        else sel.interrupt().style('fill', theme.visited);
+      });
+    updateRegionBorders();
+  }
+  function updateRegionBorders() {
+    const show = byRegion() && transform.k >= 1.8;
+    regionBorders.style('display', show ? null : 'none').attr('stroke-opacity', Math.min(1, (transform.k - 1.6) / 2.5));
+  }
+
   function renderLabels() {
     if (!theme) return;
     const on = store.data.settings.showCityLabels;
@@ -314,6 +406,7 @@ export function createMap2D(container, handlers) {
       .attr('transform', (d) => `translate(${t.applyX(d.xy[0])},${t.applyY(d.xy[1])})`)
       .style('display', (d) => (d.area * t.k * t.k > 260 ? 'none' : null));
     if (store.data?.settings.showCityLabels) renderLabels();
+    updateRegionBorders();
     gLabels.selectAll('g.city').attr('transform', (c) => at(c.lng, c.lat));
   }
 
@@ -326,6 +419,8 @@ export function createMap2D(container, handlers) {
     coast.attr('fill', 'none').attr('stroke', t.coast).attr('stroke-width', 0.7).attr('vector-effect', 'non-scaling-stroke');
     borders.attr('fill', 'none').attr('stroke', t.border).attr('stroke-width', 0.55).attr('vector-effect', 'non-scaling-stroke');
     countryPaths.attr('stroke', 'none');
+    regionBorders.attr('fill', 'none').attr('stroke', t.border).attr('stroke-width', 0.4).attr('stroke-dasharray', '1.5 1.5').attr('vector-effect', 'non-scaling-stroke').style('pointer-events', 'none');
+    regionHover.attr('fill', t.visited).attr('fill-opacity', 0.35).attr('stroke', t.visited).attr('stroke-width', 1).attr('vector-effect', 'non-scaling-stroke').style('pointer-events', 'none');
     texture.style('opacity', t.texture).style('background-image', t.texture ? `url(${noiseDataUrl()})` : null);
     vignette.style('opacity', t.vignette);
     gLabels.attr('style', `font: 10px ${t.font}; paint-order: stroke; stroke: ${t.land}; stroke-width: 3px; stroke-linejoin: round;`);
@@ -362,6 +457,13 @@ export function createMap2D(container, handlers) {
     const k = Math.min(14, 0.55 / Math.max((x1 - x0) / width, (y1 - y0) / height, 0.002));
     const center = projection(c.label);
     flyTo(center[0], center[1], Math.max(1.6, k));
+  }
+  function flyToRegion(id) {
+    const f = geo.regionsById.get(id);
+    if (!f || !width) return;
+    const [[x0, y0], [x1, y1]] = path.bounds(f);
+    const k = Math.min(30, 0.5 / Math.max((x1 - x0) / width, (y1 - y0) / height, 0.001));
+    flyTo((x0 + x1) / 2, (y0 + y1) / 2, Math.max(2, k));
   }
   function flyToPoint(lng, lat, k = 4) {
     const p = projection([lng, lat]);
@@ -401,12 +503,20 @@ export function createMap2D(container, handlers) {
     return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
   }
 
+  // screen position of a coordinate (handy for automated checks)
+  root.node().project = (lng, lat) => {
+    const r = svg.node().getBoundingClientRect();
+    const [x, y] = transform.apply(projection([lng, lat]));
+    return { x: r.left + x, y: r.top + y };
+  };
+
   resize();
   return {
     el: root.node(),
     render,
     setTheme,
     flyToCountry,
+    flyToRegion,
     flyToPoint,
     resetView,
     zoomBy,

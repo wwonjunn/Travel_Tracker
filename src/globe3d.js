@@ -1,6 +1,7 @@
 // The 3D globe view. Same data, colors and pins as the 2D map. Loaded only when first opened.
 import { geo } from './geo.js';
-import { store, visitedCountries, wishCountries } from './store.js';
+import { geoBounds, geoCentroid } from 'd3-geo';
+import { store, visitedCountries, wishCountries, wholeCountries, regionMark } from './store.js';
 import { pinSvg, wishMarkup } from './pin.js';
 
 export async function createGlobe(container, handlers) {
@@ -11,6 +12,7 @@ export async function createGlobe(container, handlers) {
 
   let theme = null;
   let hoverId = null;
+  let lastRegionKey = '';
   const smallIds = new Set();
   const material = new THREE.MeshPhongMaterial({ shininess: 4 });
 
@@ -19,15 +21,19 @@ export async function createGlobe(container, handlers) {
     .showGraticules(true)
     .atmosphereAltitude(0.13)
     .polygonsData(geo.features)
-    .polygonAltitude((f) => (visitedCountries().has(f.properties.id) ? 0.011 : 0.004))
+    .polygonAltitude((f) => (f.properties.region ? 0.013 : wholeCountries().has(f.properties.id) ? 0.011 : visitedCountries().has(f.properties.id) ? 0.006 : 0.004))
     .polygonsTransitionDuration(450)
-    .polygonLabel((f) => (f.properties.id ? `<div class="globe-label">${f.properties.name}</div>` : ''))
+    .polygonLabel((f) => (f.properties.id || f.properties.region ? `<div class="globe-label">${f.properties.name}</div>` : ''))
     .onPolygonHover((f) => {
-      hoverId = f?.properties.id || null;
+      hoverId = f?.properties.id || f?.properties.region || null;
       el.style.cursor = hoverId ? 'pointer' : '';
       paint();
     })
-    .onPolygonClick((f, e) => f.properties.id && handlers.onCountryClick(f.properties.id, { x: e.clientX, y: e.clientY }))
+    .onPolygonClick((f, e, c) => {
+      const pos = { x: e.clientX, y: e.clientY };
+      if (f.properties.region) return handlers.onMarkClick(regionMark(f.properties.region)?.id, pos);
+      if (f.properties.id) handlers.onCountryClick(f.properties.id, pos, { lng: c.lng, lat: c.lat });
+    })
     .onPolygonRightClick((f, e, c) => handlers.onContextMenu({ lat: c.lat, lng: c.lng, x: e.clientX, y: e.clientY }))
     .onGlobeRightClick((c, e) => handlers.onContextMenu({ lat: c.lat, lng: c.lng, x: e.clientX, y: e.clientY }))
     .htmlLat('lat')
@@ -79,11 +85,14 @@ export async function createGlobe(container, handlers) {
 
   function paint() {
     const visited = visitedCountries();
+    const whole = wholeCountries();
     const wish = store.data.settings.showWishlistOnMap ? wishCountries() : new Set();
     globe
       .polygonCapColor((f) => {
+        if (f.properties.region) return f.properties.region === hoverId ? theme.visitedHover : theme.visited;
         const id = f.properties.id;
-        if (visited.has(id)) return id === hoverId ? theme.visitedHover : theme.visited;
+        if (whole.has(id)) return id === hoverId ? theme.visitedHover : theme.visited;
+        if (visited.has(id)) return id === hoverId ? theme.partialHover : theme.partial;
         if (id && id === hoverId) return theme.hover;
         if (wish.has(id)) return theme.hover;
         return theme.land;
@@ -93,6 +102,15 @@ export async function createGlobe(container, handlers) {
 
   function render(change = {}) {
     if (!theme) return;
+    const whole = wholeCountries();
+    const regionPolys = store.data.visited
+      .filter((m) => m.type === 'region' && !whole.has(m.country) && geo.regionsById.has(m.region))
+      .map((m) => ({ type: 'Feature', geometry: geo.regionsById.get(m.region).geometry, properties: { region: m.region, name: m.name, country: m.country } }));
+    const key = regionPolys.map((p) => p.properties.region).join();
+    if (key !== lastRegionKey) {
+      lastRegionKey = key;
+      globe.polygonsData([...geo.features, ...regionPolys]);
+    }
     paint();
     globe.polygonAltitude(globe.polygonAltitude());
     const items = [];
@@ -123,6 +141,14 @@ export async function createGlobe(container, handlers) {
     const span = Math.min(120, Math.max(Math.abs(y1 - y0), Math.abs(x1 - x0) * 0.6));
     globe.pointOfView({ lat: c.label[1], lng: c.label[0], altitude: Math.max(0.35, Math.min(2.2, span / 30)) }, 1100);
   }
+  function flyToRegion(id) {
+    const f = geo.regionsById.get(id);
+    if (!f) return;
+    const [[x0, y0], [x1, y1]] = geoBounds(f);
+    const [lng, lat] = geoCentroid(f);
+    const span = Math.max(Math.abs(y1 - y0), Math.abs(x1 - x0) * 0.6);
+    globe.pointOfView({ lat, lng, altitude: Math.max(0.3, Math.min(1.8, span / 12)) }, 1100);
+  }
   const flyToPoint = (lng, lat) => globe.pointOfView({ lat, lng, altitude: 0.45 }, 1100);
 
   const resize = () => {
@@ -137,6 +163,7 @@ export async function createGlobe(container, handlers) {
     render,
     setTheme,
     flyToCountry,
+    flyToRegion,
     flyToPoint,
     resize,
     resetView: () => globe.pointOfView({ altitude: 2.3 }, 800),

@@ -1,8 +1,8 @@
 // Holds the travel data, talks to the local server, and auto-saves changes.
 import { uid, DATE_RE } from './util.js';
-import { geo, countryAt } from './geo.js';
+import { geo, countryAt, regionAt, regionInfo } from './geo.js';
 
-const DEFAULT_SETTINGS = { theme: 'vintage', view: '2d', showWishlistOnMap: false, showCityLabels: false };
+const DEFAULT_SETTINGS = { theme: 'vintage', view: '2d', markBy: 'region', showWishlistOnMap: false, showCityLabels: false };
 const GEOCACHE_MAX = 300;
 
 const listeners = new Set();
@@ -57,17 +57,25 @@ function normVisits(visits) {
     });
 }
 
+const TYPES = ['country', 'region', 'place'];
 function normMark(m, kind) {
   if (!m || typeof m !== 'object') return null;
-  const out = { id: m.id || uid(), type: m.type === 'country' || (!m.lat && !m.lng && m.type !== 'place') ? 'country' : 'place' };
+  const type = TYPES.includes(m.type) ? m.type : m.lat != null && m.lng != null ? 'place' : m.region ? 'region' : 'country';
+  const out = { id: m.id || uid(), type };
   if (m.country) out.country = String(m.country).toUpperCase();
-  if (out.type === 'place') {
+  if (type === 'place') {
     out.name = m.name || 'Unnamed place';
     out.lat = +m.lat;
     out.lng = +m.lng;
     if (!out.country && geo.features.length) out.country = countryAt(out.lng, out.lat) || undefined;
+  } else if (type === 'region') {
+    if (!m.region) return null;
+    out.region = String(m.region).toUpperCase();
+    const info = regionInfo(out.region);
+    if (!out.country) out.country = info?.country || out.region.split('-')[0];
+    out.name = m.name || info?.name || out.region;
   } else if (m.name) out.name = m.name;
-  if (!out.country && out.type === 'country') return null;
+  if (!out.country && type !== 'place') return null;
   if (m.color) out.color = m.color;
   if (kind === 'visited') {
     const visits = normVisits(m.visits);
@@ -86,9 +94,10 @@ function normMark(m, kind) {
 function mergeCountries(list) {
   const seen = new Map();
   return list.filter((m) => {
-    if (m.type !== 'country') return true;
-    const first = seen.get(m.country);
-    if (!first) return seen.set(m.country, m), true;
+    if (m.type === 'place') return true;
+    const key = m.type === 'region' ? 'r:' + m.region : 'c:' + m.country;
+    const first = seen.get(key);
+    if (!first) return seen.set(key, m), true;
     if (m.visits) first.visits = [...(first.visits || []), ...m.visits];
     if (m.notes && m.notes !== first.notes) first.notes = [first.notes, m.notes].filter(Boolean).join('\n');
     return false;
@@ -172,6 +181,24 @@ function commit(change) {
 export const findMark = (id) => store.data.visited.find((m) => m.id === id) || store.data.wishlist.find((m) => m.id === id);
 export const countryMark = (code) => store.data.visited.find((m) => m.type === 'country' && m.country === code);
 export const placesIn = (code) => store.data.visited.filter((m) => m.type === 'place' && m.country === code);
+export const regionsIn = (code) => store.data.visited.filter((m) => m.type === 'region' && m.country === code);
+export const regionMark = (id) => store.data.visited.find((m) => m.type === 'region' && m.region === id);
+
+/** Countries filled completely (marked as a whole). Others with regions or pins are "partly visited". */
+export function wholeCountries() {
+  const s = new Set();
+  for (const m of store.data.visited) if (m.type === 'country') s.add(m.country);
+  return s;
+}
+
+export function markRegion(info) {
+  let m = regionMark(info.id);
+  if (m) return m;
+  m = { id: uid(), type: 'region', region: info.id, country: info.country, name: info.name };
+  store.data.visited.push(m);
+  commit({ reason: 'add', id: m.id, region: info.id, country: info.country });
+  return m;
+}
 
 /** Set of ISO codes counted as visited: marked countries plus any country that holds a pin. */
 export function visitedCountries() {
@@ -208,12 +235,23 @@ export function addPlace({ name, lat, lng, country, color, visits, notes }) {
   if (visits?.length) m.visits = visits;
   if (notes) m.notes = notes;
   store.data.visited.push(m);
+  // Pinning a place also marks where it is: its region (state, province...) when marking by
+  // region, otherwise the whole country.
   let newCountry = false;
+  let newRegion = null;
   if (country && geo.byId.has(country) && !countryMark(country)) {
-    store.data.visited.push({ id: uid(), type: 'country', country });
-    newCountry = true;
+    const region = store.data.settings.markBy === 'region' ? regionAt(m.lng, m.lat, country) : null;
+    if (region) {
+      if (!regionMark(region.id)) {
+        store.data.visited.push({ id: uid(), type: 'region', region: region.id, country, name: region.name });
+        newRegion = region.id;
+      }
+    } else {
+      store.data.visited.push({ id: uid(), type: 'country', country });
+      newCountry = true;
+    }
   }
-  commit({ reason: 'add', id: m.id, country: newCountry ? country : null });
+  commit({ reason: 'add', id: m.id, country: newCountry || newRegion ? country : null, region: newRegion });
   return m;
 }
 
@@ -235,8 +273,8 @@ export function deleteMark(id, { withPlaces = false } = {}) {
   if (!m) return;
   const list = store.data.visited.includes(m) ? 'visited' : 'wishlist';
   store.data[list] = store.data[list].filter((x) => x !== m);
-  if (withPlaces && m.type === 'country') store.data.visited = store.data.visited.filter((x) => !(x.type === 'place' && x.country === m.country));
-  commit({ reason: 'delete', id, country: m.country });
+  if (withPlaces && m.type === 'country') store.data.visited = store.data.visited.filter((x) => !(x.type !== 'country' && x.country === m.country));
+  commit({ reason: 'delete', id, country: m.country, region: m.region });
 }
 
 /** Put back a deleted/added state (used by Undo). */
