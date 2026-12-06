@@ -1,4 +1,5 @@
 import './styles.css';
+document.body.classList.add('ready');
 import { html } from './util.js';
 import { loadGeo, geo, countryAt, countryName, nearestCity, regionAt } from './geo.js';
 import { store, load, subscribe, setSetting, markCountry, markRegion, regionMark, wholeCountries, addPlace, addWish, findMark, countryMark, snapshot, restore, visitedCountries, onNotify } from './store.js';
@@ -313,5 +314,6 @@ async function boot() {
 
 boot().catch((err) => {
   console.error(err);
-  $('#loading').textContent = `Something went wrong while starting: ${err.message}`;
+  $('#loading').hidden = false;
+  $('#loading').textContent = `Something went wrong while starting: ${err.message}. Try a hard refresh (Cmd+Shift+R); if it keeps happening, restart the app.`;
 });
